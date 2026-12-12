@@ -101,6 +101,22 @@ Your physical ESP32-CAM will immediately appear **ONLINE** on Render and stream 
 
 ---
 
+## Free Cloud Storage with Cloudflare R2 (10 GB Free, $0 Egress)
+
+Render's free filesystem is ephemeral (files reset on redeploy). To persist all MP4 recordings and snapshots for free on Cloudflare R2:
+1. In Cloudflare Dashboard → **R2 Object Storage**, create a bucket (e.g. `esp32-cam-media`) and an **R2 API Token** with **Object Read & Write** permissions.
+2. In your **Render** Web Service → **Environment**, set:
+```env
+STORAGE_DRIVER=r2
+R2_ACCOUNT_ID=your_cloudflare_account_id
+R2_BUCKET=esp32-cam-media
+R2_ACCESS_KEY_ID=your_r2_access_key_id
+R2_SECRET_ACCESS_KEY=your_r2_secret_access_key
+```
+3. Save & redeploy on Render — recordings and snapshots will automatically upload to R2 and stream via presigned URLs.
+
+---
+
 ## Switching to AWS S3 & AWS RDS PostgreSQL
 
 1. Create an S3 bucket and attach `infra/aws-s3-policy.json` to your IAM user/role.

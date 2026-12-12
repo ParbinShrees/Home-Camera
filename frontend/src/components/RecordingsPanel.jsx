@@ -62,12 +62,12 @@ export function RecordingsPanel({
                       {new Date(rec.startedAt).toLocaleString()}
                     </span>
                     <span className="inline-flex items-center gap-1 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] uppercase text-slate-300">
-                      {rec.storageDriver === 's3' ? (
+                      {rec.storageDriver === 's3' || rec.storageDriver === 'r2' ? (
                         <Cloud className="h-3 w-3 text-sky-400" />
                       ) : (
                         <HardDrive className="h-3 w-3 text-emerald-400" />
                       )}
-                      {rec.storageDriver}
+                      {rec.storageDriver === 'r2' ? 'R2' : rec.storageDriver}
                     </span>
                   </div>
 

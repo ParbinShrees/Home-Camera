@@ -195,7 +195,9 @@ export function HardwareSetupPanel({
             <p>
               <strong>Active Backend Mode:</strong> DB{' '}
               <code className="text-sky-300">{health?.databaseProvider || 'sqlite'}</code> • Storage{' '}
-              <code className="text-emerald-300">{health?.storage?.driver || 'local'}</code>
+              <code className="text-emerald-300">
+                {health?.storage?.label || health?.storage?.driver || 'local'}
+              </code>
             </p>
             <p className="text-slate-400">
               1. Edit <code>firmware/include/config.h</code> with your Wi-Fi SSID/password and PC IP.
@@ -210,9 +212,10 @@ pio run -t upload
 pio device monitor -b 115200`}
             </pre>
             <p className="text-slate-400">
-              3. For AWS S3 + AWS RDS PostgreSQL, set <code>STORAGE_DRIVER=s3</code>, AWS keys, and
-              PostgreSQL <code>DATABASE_URL</code> in <code>backend/.env</code>, then run{' '}
-              <code>npm run db:push:aws</code>.
+              3. For <strong>Cloudflare R2 (10 GB free, $0 egress)</strong>, set{' '}
+              <code>STORAGE_DRIVER=r2</code>, <code>R2_ACCOUNT_ID</code>, <code>R2_BUCKET</code>,{' '}
+              <code>R2_ACCESS_KEY_ID</code>, and <code>R2_SECRET_ACCESS_KEY</code> on Render (or use{' '}
+              <code>STORAGE_DRIVER=s3</code> for AWS S3).
             </p>
           </div>
         </div>

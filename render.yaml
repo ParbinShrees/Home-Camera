@@ -30,7 +30,17 @@ services:
         generateValue: true
       - key: DEVICE_API_KEY
         generateValue: true
-      # Optional: Set STORAGE_DRIVER=s3 and fill these in Render Dashboard for persistent AWS S3 storage
+      # Optional: Set STORAGE_DRIVER=r2 (Cloudflare R2 10GB free) or STORAGE_DRIVER=s3 (AWS S3)
+      - key: R2_ACCOUNT_ID
+        sync: false
+      - key: R2_BUCKET
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: R2_PUBLIC_URL
+        sync: false
       - key: AWS_REGION
         value: us-east-1
       - key: AWS_S3_BUCKET

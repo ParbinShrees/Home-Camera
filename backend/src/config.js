@@ -32,6 +32,18 @@ export const config = {
     secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY || '',
     endpoint: process.env.AWS_S3_ENDPOINT || '',
   },
+  r2: {
+    accountId: process.env.R2_ACCOUNT_ID || '',
+    bucket: process.env.R2_BUCKET || '',
+    accessKeyId: process.env.R2_ACCESS_KEY_ID || '',
+    secretAccessKey: process.env.R2_SECRET_ACCESS_KEY || '',
+    endpoint:
+      (process.env.R2_ENDPOINT || '').replace(/\/+$/, '') ||
+      (process.env.R2_ACCOUNT_ID
+        ? `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`
+        : ''),
+    publicUrl: (process.env.R2_PUBLIC_URL || '').replace(/\/+$/, ''),
+  },
   dvrBufferSeconds: Math.max(10, Number(process.env.DVR_BUFFER_SECONDS || 60)),
   maxRecordingSeconds: Math.max(10, Number(process.env.MAX_RECORDING_SECONDS || 1800)),
   autoRecordOnMotion: (process.env.AUTO_RECORD_ON_MOTION || 'true').toLowerCase() === 'true',
