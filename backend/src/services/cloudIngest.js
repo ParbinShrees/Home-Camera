@@ -109,6 +109,113 @@ ingestWss.on('connection', async (ws, req) => {
     return;
   }
 
+  const earlyMessages = [];
+  let entry = null;
+  let closedEarly = false;
+  let pingInterval = null;
+
+  const handleMessage = async (targetEntry, data, isBinary) => {
+    targetEntry.lastActivityAt = Date.now();
+    if (isBinary) {
+      const jpegBuf = Buffer.isBuffer(data) ? data : Buffer.from(data);
+      streamManager.pushExternalFrame(targetEntry.camera, jpegBuf);
+
+      const now = Date.now();
+      if (now - targetEntry.lastDbHeartbeat >= 10_000) {
+        targetEntry.lastDbHeartbeat = now;
+        ensureCameraUpserted(targetEntry).catch(() => {});
+      }
+      return;
+    }
+
+    let msg;
+    try {
+      msg = JSON.parse(data.toString('utf8'));
+    } catch {
+      return;
+    }
+
+    if (msg.type === 'ping') {
+      if (ws.readyState === 1) {
+        ws.send(JSON.stringify({ type: 'pong', ts: msg.ts || Date.now() }));
+      }
+      return;
+    }
+
+    if (msg.type === 'hello') {
+      try {
+        const res = await ensureCameraUpserted(targetEntry, {
+          name: msg.name,
+          ipAddress: msg.ipAddress,
+          rssi: msg.rssi,
+          freeHeap: msg.freeHeap,
+          uptimeMs: msg.uptimeMs,
+          settings: msg.settings,
+        });
+        broadcast('camera:updated', {
+          ...res.camera,
+          settings: res.settings,
+        });
+        if (ws.readyState === 1) {
+          ws.send(JSON.stringify({ type: 'pong', ts: Date.now() }));
+        }
+      } catch {
+        // Ignore transient telemetry update errors
+      }
+      return;
+    }
+
+    if (msg.type === 'control_result' && msg.requestId) {
+      const waiter = targetEntry.pending.get(msg.requestId);
+      if (waiter) {
+        targetEntry.pending.delete(msg.requestId);
+        if (msg.ok) {
+          waiter.resolve(msg);
+        } else {
+          waiter.reject(new Error(msg.error || 'Camera control failed via bridge'));
+        }
+      }
+    }
+  };
+
+  ws.on('message', (data, isBinary) => {
+    if (!entry) {
+      earlyMessages.push({ data, isBinary });
+      return;
+    }
+    handleMessage(entry, data, isBinary);
+  });
+
+  ws.on('close', async () => {
+    closedEarly = true;
+    if (pingInterval) clearInterval(pingInterval);
+    if (!entry) return;
+    for (const waiter of entry.pending.values()) {
+      waiter.reject(new Error('Camera bridge disconnected'));
+    }
+    entry.pending.clear();
+
+    const currentId = entry.camera?.id;
+    const current = activeIngests.get(currentId);
+    if (current?.ws === ws) {
+      activeIngests.delete(currentId);
+      streamManager.setExternalIngest(entry.camera, false);
+      try {
+        const offline = await prisma.camera.update({
+          where: { id: currentId },
+          data: { status: 'OFFLINE' },
+        });
+        broadcast('camera:updated', {
+          ...offline,
+          settings: parseSettings(offline.settingsJson),
+        });
+      } catch {
+        // Ignore if camera row was already deleted
+      }
+      console.log(`[CloudIngest] Disconnected: ${deviceId}`);
+    }
+  });
+
   let camera;
   try {
     const existing = await prisma.camera.findUnique({ where: { deviceId } });
@@ -140,18 +247,22 @@ ingestWss.on('connection', async (ws, req) => {
     return;
   }
 
+  if (closedEarly || ws.readyState !== 1) {
+    return;
+  }
+
   const prev = activeIngests.get(camera.id);
   if (prev && prev.ws !== ws) {
     prev.ws.close(1000, 'Replaced by newer ingest connection');
   }
 
-  const entry = {
+  entry = {
     ws,
     deviceId,
     camera,
     pending: new Map(),
     lastDbHeartbeat: Date.now(),
-    isAlive: true,
+    lastActivityAt: Date.now(),
   };
   activeIngests.set(camera.id, entry);
   streamManager.setExternalIngest(camera, true);
@@ -161,102 +272,17 @@ ingestWss.on('connection', async (ws, req) => {
   });
   console.log(`[CloudIngest] Connected: ${camera.deviceId} (${camera.ipAddress || 'unknown IP'})`);
 
-  ws.on('pong', () => {
-    entry.isAlive = true;
-  });
-
-  const pingInterval = setInterval(() => {
+  pingInterval = setInterval(() => {
     if (ws.readyState !== 1) return;
-    if (!entry.isAlive) {
-      console.warn(`[CloudIngest] Ping timeout for ${entry.deviceId}, terminating`);
+    if (Date.now() - entry.lastActivityAt > 60_000) {
+      console.warn(`[CloudIngest] Inactivity timeout for ${entry.deviceId}, terminating`);
       ws.terminate();
-      return;
     }
-    entry.isAlive = false;
-    ws.ping();
-  }, 20_000);
+  }, 30_000);
 
-  ws.on('message', async (data, isBinary) => {
-    entry.isAlive = true;
-    if (isBinary) {
-      const jpegBuf = Buffer.isBuffer(data) ? data : Buffer.from(data);
-      streamManager.pushExternalFrame(entry.camera, jpegBuf);
-
-      const now = Date.now();
-      if (now - entry.lastDbHeartbeat >= 10_000) {
-        entry.lastDbHeartbeat = now;
-        ensureCameraUpserted(entry).catch(() => {});
-      }
-      return;
-    }
-
-    let msg;
-    try {
-      msg = JSON.parse(data.toString('utf8'));
-    } catch {
-      return;
-    }
-
-    if (msg.type === 'hello') {
-      try {
-        const res = await ensureCameraUpserted(entry, {
-          name: msg.name,
-          ipAddress: msg.ipAddress,
-          rssi: msg.rssi,
-          freeHeap: msg.freeHeap,
-          uptimeMs: msg.uptimeMs,
-          settings: msg.settings,
-        });
-        broadcast('camera:updated', {
-          ...res.camera,
-          settings: res.settings,
-        });
-      } catch {
-        // Ignore transient telemetry update errors
-      }
-      return;
-    }
-
-    if (msg.type === 'control_result' && msg.requestId) {
-      const waiter = entry.pending.get(msg.requestId);
-      if (waiter) {
-        entry.pending.delete(msg.requestId);
-        if (msg.ok) {
-          waiter.resolve(msg);
-        } else {
-          waiter.reject(new Error(msg.error || 'Camera control failed via bridge'));
-        }
-      }
-    }
-  });
-
-  ws.on('close', async () => {
-    clearInterval(pingInterval);
-    for (const waiter of entry.pending.values()) {
-      waiter.reject(new Error('Camera bridge disconnected'));
-    }
-    entry.pending.clear();
-
-    const currentId = entry.camera?.id || camera.id;
-    const current = activeIngests.get(currentId);
-    if (current?.ws === ws) {
-      activeIngests.delete(currentId);
-      streamManager.setExternalIngest(entry.camera, false);
-      try {
-        const offline = await prisma.camera.update({
-          where: { id: currentId },
-          data: { status: 'OFFLINE' },
-        });
-        broadcast('camera:updated', {
-          ...offline,
-          settings: parseSettings(offline.settingsJson),
-        });
-      } catch {
-        // Ignore if camera row was already deleted
-      }
-      console.log(`[CloudIngest] Disconnected: ${deviceId}`);
-    }
-  });
+  for (const m of earlyMessages.splice(0)) {
+    await handleMessage(entry, m.data, m.isBinary);
+  }
 });
 
 export function handleIngestUpgrade(req, socket, head) {

@@ -172,12 +172,12 @@ async function connectLoop() {
         resolve();
       };
 
-      ws.on('pong', () => {
+      const clearPongTimeout = () => {
         if (pongTimeout) {
           clearTimeout(pongTimeout);
           pongTimeout = null;
         }
-      });
+      };
 
       ws.on('open', async () => {
         console.log(`[CloudBridge] Connected! Streaming http://${CAMERA_IP}:81/stream to Render`);
@@ -191,13 +191,13 @@ async function connectLoop() {
 
         pingTimer = setInterval(() => {
           if (ws.readyState !== 1) return;
-          if (pongTimeout) clearTimeout(pongTimeout);
-          ws.ping();
+          clearPongTimeout();
+          ws.send(JSON.stringify({ type: 'ping', ts: Date.now() }));
           pongTimeout = setTimeout(() => {
-            console.warn('[CloudBridge] WebSocket pong timeout, reconnecting...');
+            console.warn('[CloudBridge] Keepalive pong timeout, reconnecting...');
             ws.terminate();
-          }, 10_000);
-        }, 15_000);
+          }, 20_000);
+        }, 20_000);
 
         statsTimer = setInterval(() => {
           console.log(`[CloudBridge] Active: sent ${framesThisMinute} frames/min`);
@@ -215,10 +215,14 @@ async function connectLoop() {
       });
 
       ws.on('message', async (raw) => {
+        clearPongTimeout();
         let msg;
         try {
           msg = JSON.parse(raw.toString('utf8'));
         } catch {
+          return;
+        }
+        if (msg.type === 'pong') {
           return;
         }
         if (msg.type === 'control' && msg.requestId) {
