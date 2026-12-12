@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+frontend/node_modules/
+backend/node_modules/
+
+# Build outputs
+frontend/dist/
+firmware/.pio/
+
+# Environment & secrets
+backend/.env
+frontend/.env
+.env
+*.local
+
+# Local SQLite database & recorded media storage
+backend/dev.db
+backend/dev.db-journal
+backend/prisma/dev.db
+backend/storage/
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db

@@ -1,0 +1,104 @@
+// Production PostgreSQL schema for AWS RDS.
+// Set DATABASE_URL="postgresql://user:pass@your-rds-host:5432/esp32cam?sslmode=require"
+// Then run: npm run db:push:aws
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Camera {
+  id           String        @id @default(cuid())
+  deviceId     String        @unique
+  name         String
+  ipAddress    String?
+  streamUrl    String?
+  controlUrl   String?
+  isSimulator  Boolean       @default(false)
+  status       String        @default("OFFLINE")
+  rssi         Int?
+  freeHeap     Int?
+  uptimeMs     Int?
+  lastSeenAt   DateTime?
+  settingsJson String        @default("{}")
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  recordings   Recording[]
+  snapshots    Snapshot[]
+  events       CameraEvent[]
+}
+
+model Recording {
+  id            String    @id @default(cuid())
+  cameraId      String
+  camera        Camera    @relation(fields: [cameraId], references: [id], onDelete: Cascade)
+  status        String    @default("RECORDING")
+  triggerType   String    @default("manual")
+  startedAt     DateTime  @default(now())
+  endedAt       DateTime?
+  durationSec   Int       @default(0)
+  sizeBytes     Int       @default(0)
+  storageDriver String    @default("local")
+  storageKey    String
+  thumbnailKey  String?
+  mimeType      String    @default("video/mp4")
+  createdAt     DateTime  @default(now())
+
+  @@index([cameraId, startedAt])
+}
+
+model Snapshot {
+  id            String   @id @default(cuid())
+  cameraId      String
+  camera        Camera   @relation(fields: [cameraId], references: [id], onDelete: Cascade)
+  triggerType   String   @default("manual")
+  storageDriver String   @default("local")
+  storageKey    String
+  sizeBytes     Int      @default(0)
+  createdAt     DateTime @default(now())
+
+  @@index([cameraId, createdAt])
+}
+
+model CameraEvent {
+  id          String   @id @default(cuid())
+  cameraId    String
+  camera      Camera   @relation(fields: [cameraId], references: [id], onDelete: Cascade)
+  type        String
+  payloadJson String   @default("{}")
+  createdAt   DateTime @default(now())
+
+  @@index([cameraId, createdAt])
+}
+
+model WebhookEndpoint {
+  id         String            @id @default(cuid())
+  name       String
+  url        String
+  secret     String
+  eventsJson String            @default("[\"*\"]")
+  enabled    Boolean           @default(true)
+  createdAt  DateTime          @default(now())
+  deliveries WebhookDelivery[]
+}
+
+model WebhookDelivery {
+  id           String          @id @default(cuid())
+  webhookId    String
+  webhook      WebhookEndpoint @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+  eventType    String
+  statusCode   Int?
+  success      Boolean         @default(false)
+  attempts     Int             @default(1)
+  latencyMs    Int?
+  requestBody  String
+  responseBody String?
+  errorMessage String?
+  createdAt    DateTime        @default(now())
+
+  @@index([webhookId, createdAt])
+}

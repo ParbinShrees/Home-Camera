@@ -1,0 +1,41 @@
+databases:
+  - name: home-camera-db
+    databaseName: esp32cam
+    user: esp32cam
+    plan: free
+
+services:
+  - type: web
+    name: home-camera-backend
+    runtime: node
+    rootDir: backend
+    plan: free
+    buildCommand: npm install && npm run build:render
+    startCommand: npm run start:render
+    healthCheckPath: /api/system/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PRISMA_PROVIDER
+        value: postgresql
+      - key: DATABASE_URL
+        fromDatabase:
+          name: home-camera-db
+          property: connectionString
+      - key: STORAGE_DRIVER
+        value: local
+      - key: CORS_ORIGIN
+        value: "*"
+      - key: INBOUND_WEBHOOK_SECRET
+        generateValue: true
+      - key: DEVICE_API_KEY
+        generateValue: true
+      # Optional: Set STORAGE_DRIVER=s3 and fill these in Render Dashboard for persistent AWS S3 storage
+      - key: AWS_REGION
+        value: us-east-1
+      - key: AWS_S3_BUCKET
+        sync: false
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
