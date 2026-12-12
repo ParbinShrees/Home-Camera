@@ -4,6 +4,7 @@ import { CheckCircle2, Cloud, Cpu, Plus, RefreshCw, Usb, AlertTriangle } from 'l
 export function HardwareSetupPanel({
   serialStatus,
   health,
+  onlinePhysicalCam,
   onRescanSerial,
   onAddCamera,
 }) {
@@ -42,6 +43,7 @@ export function HardwareSetupPanel({
   };
 
   const detectedEsp32 = Boolean(serialStatus?.detectedEsp32);
+  const isCloudHost = Boolean(serialStatus?.platform && serialStatus.platform !== 'win32');
 
   return (
     <div className="space-y-6">
@@ -72,13 +74,17 @@ export function HardwareSetupPanel({
 
         <div
           className={`mt-4 flex items-start gap-3 rounded-xl border p-3.5 text-xs ${
-            detectedEsp32
+            detectedEsp32 || (isCloudHost && onlinePhysicalCam)
               ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
-              : 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+              : isCloudHost
+                ? 'border-sky-500/30 bg-sky-500/10 text-sky-200'
+                : 'border-amber-500/30 bg-amber-500/10 text-amber-200'
           }`}
         >
-          {detectedEsp32 ? (
+          {detectedEsp32 || (isCloudHost && onlinePhysicalCam) ? (
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+          ) : isCloudHost ? (
+            <Cloud className="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
           ) : (
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
           )}
@@ -88,6 +94,16 @@ export function HardwareSetupPanel({
                 ESP32-CAM USB programmer detected on{' '}
                 {serialStatus.esp32Ports.map((p) => p.port || p.name).join(', ')}! Ready to flash
                 via PlatformIO.
+              </p>
+            ) : isCloudHost ? (
+              <p>
+                <strong>
+                  {onlinePhysicalCam
+                    ? `${onlinePhysicalCam.name} (${onlinePhysicalCam.ipAddress || onlinePhysicalCam.deviceId}) is online via Wi-Fi / Cloud Bridge.`
+                    : 'Running on cloud backend.'}
+                </strong>{' '}
+                USB/COM port scanning only applies when running locally on your Windows PC (
+                <code>http://localhost:5173</code>) for flashing firmware.
               </p>
             ) : (
               <p>

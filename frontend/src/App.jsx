@@ -127,6 +127,8 @@ export default function App() {
   }, [selectedCameraId, loadCameraMedia]);
 
   const selectedCamera = cameras.find((c) => c.id === selectedCameraId) || null;
+  const onlinePhysicalCam = cameras.find((c) => !c.isSimulator && c.status === 'ONLINE') || null;
+  const isCloudHost = Boolean(serialStatus?.platform && serialStatus.platform !== 'win32');
 
   const handleStartRecording = async () => {
     if (!selectedCamera) return;
@@ -234,16 +236,27 @@ export default function App() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 ${
-                serialStatus?.detectedEsp32
-                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                  : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
-              }`}
-            >
-              <Usb className="h-3.5 w-3.5" />
-              {serialStatus?.detectedEsp32 ? 'ESP32 USB Detected' : 'No ESP32 USB Connected'}
-            </span>
+            {onlinePhysicalCam ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-emerald-300">
+                <Cpu className="h-3.5 w-3.5" />
+                ESP32-CAM Online
+              </span>
+            ) : serialStatus?.detectedEsp32 ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-emerald-300">
+                <Usb className="h-3.5 w-3.5" />
+                ESP32 USB Detected
+              </span>
+            ) : isCloudHost ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-amber-300">
+                <Cloud className="h-3.5 w-3.5" />
+                Cloud Host (Waiting for Camera)
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-amber-300">
+                <Usb className="h-3.5 w-3.5" />
+                No ESP32 USB Connected
+              </span>
+            )}
 
             <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-900 px-2.5 py-1 text-slate-300">
               {health?.storage?.driver === 's3' || health?.storage?.driver === 'r2' ? (
@@ -448,6 +461,7 @@ export default function App() {
           <HardwareSetupPanel
             serialStatus={serialStatus}
             health={health}
+            onlinePhysicalCam={onlinePhysicalCam}
             onRescanSerial={async () => {
               const res = await api.scanSerialPorts();
               setSerialStatus(res);
