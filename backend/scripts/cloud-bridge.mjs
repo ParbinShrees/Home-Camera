@@ -72,7 +72,7 @@ async function resolveStreamUrl(deviceId) {
   return `http://${CAMERA_IP}:81/stream`;
 }
 
-async function pumpMjpegToWs(ws, deviceId, isClosed) {
+async function pumpMjpegToWs(ws, deviceId, isClosed, onFrameSent) {
   const minIntervalMs = Math.round(1000 / MAX_FPS);
   let lastSentAt = 0;
 
@@ -80,6 +80,14 @@ async function pumpMjpegToWs(ws, deviceId, isClosed) {
     const controller = new AbortController();
     const onClose = () => controller.abort();
     ws.once('close', onClose);
+
+    let lastChunkAt = Date.now();
+    const stallWatchdog = setInterval(() => {
+      if (Date.now() - lastChunkAt > 15_000) {
+        console.warn('[CloudBridge] Frame stream stalled for 15s, reconnecting source...');
+        controller.abort();
+      }
+    }, 3000);
 
     try {
       const streamUrl = await resolveStreamUrl(deviceId);
@@ -98,6 +106,7 @@ async function pumpMjpegToWs(ws, deviceId, isClosed) {
         const { value, done } = await reader.read();
         if (done) break;
         if (!value) continue;
+        lastChunkAt = Date.now();
 
         buf = buf.length === 0 ? Buffer.from(value) : Buffer.concat([buf, Buffer.from(value)]);
         while (true) {
@@ -121,6 +130,7 @@ async function pumpMjpegToWs(ws, deviceId, isClosed) {
           ) {
             lastSentAt = now;
             ws.send(frame, { binary: true });
+            onFrameSent?.();
           }
         }
       }
@@ -129,6 +139,7 @@ async function pumpMjpegToWs(ws, deviceId, isClosed) {
         console.warn(`[CloudBridge] Stream pull error: ${err.message}`);
       }
     } finally {
+      clearInterval(stallWatchdog);
       ws.off('close', onClose);
     }
 
@@ -146,13 +157,27 @@ async function connectLoop() {
       const ws = new WebSocket(wsUrl);
       let closed = false;
       let telemetryTimer = null;
+      let pingTimer = null;
+      let pongTimeout = null;
+      let statsTimer = null;
+      let framesThisMinute = 0;
 
       const finish = () => {
         if (closed) return;
         closed = true;
         if (telemetryTimer) clearInterval(telemetryTimer);
+        if (pingTimer) clearInterval(pingTimer);
+        if (pongTimeout) clearTimeout(pongTimeout);
+        if (statsTimer) clearInterval(statsTimer);
         resolve();
       };
+
+      ws.on('pong', () => {
+        if (pongTimeout) {
+          clearTimeout(pongTimeout);
+          pongTimeout = null;
+        }
+      });
 
       ws.on('open', async () => {
         console.log(`[CloudBridge] Connected! Streaming http://${CAMERA_IP}:81/stream to Render`);
@@ -164,7 +189,29 @@ async function connectLoop() {
           ws.send(JSON.stringify({ type: 'hello', ...latest }));
         }, 15_000);
 
-        pumpMjpegToWs(ws, meta.deviceId || 'esp32-cam-01', () => closed);
+        pingTimer = setInterval(() => {
+          if (ws.readyState !== 1) return;
+          if (pongTimeout) clearTimeout(pongTimeout);
+          ws.ping();
+          pongTimeout = setTimeout(() => {
+            console.warn('[CloudBridge] WebSocket pong timeout, reconnecting...');
+            ws.terminate();
+          }, 10_000);
+        }, 15_000);
+
+        statsTimer = setInterval(() => {
+          console.log(`[CloudBridge] Active: sent ${framesThisMinute} frames/min`);
+          framesThisMinute = 0;
+        }, 60_000);
+
+        pumpMjpegToWs(
+          ws,
+          meta.deviceId || 'esp32-cam-01',
+          () => closed,
+          () => {
+            framesThisMinute += 1;
+          }
+        );
       });
 
       ws.on('message', async (raw) => {
