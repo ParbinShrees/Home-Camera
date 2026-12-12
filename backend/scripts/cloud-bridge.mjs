@@ -51,7 +51,28 @@ async function fetchCameraMeta() {
   }
 }
 
-async function pumpMjpegToWs(ws, isClosed) {
+async function resolveStreamUrl(deviceId) {
+  const localBackend = (process.env.LOCAL_BACKEND_URL || 'http://127.0.0.1:4000').replace(/\/+$/, '');
+  try {
+    const res = await fetch(`${localBackend}/api/cameras`, {
+      signal: AbortSignal.timeout(1500),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      const cam = (data.cameras || []).find(
+        (c) => c.deviceId === deviceId && !c.isSimulator
+      );
+      if (cam?.id) {
+        return `${localBackend}/api/cameras/${cam.id}/stream`;
+      }
+    }
+  } catch {
+    // Local backend not running; pull directly from ESP32-CAM
+  }
+  return `http://${CAMERA_IP}:81/stream`;
+}
+
+async function pumpMjpegToWs(ws, deviceId, isClosed) {
   const minIntervalMs = Math.round(1000 / MAX_FPS);
   let lastSentAt = 0;
 
@@ -61,11 +82,13 @@ async function pumpMjpegToWs(ws, isClosed) {
     ws.once('close', onClose);
 
     try {
-      const res = await fetch(`http://${CAMERA_IP}:81/stream`, {
+      const streamUrl = await resolveStreamUrl(deviceId);
+      console.log(`[CloudBridge] Pulling MJPEG from ${streamUrl}`);
+      const res = await fetch(streamUrl, {
         signal: controller.signal,
       });
       if (!res.ok || !res.body) {
-        throw new Error(`HTTP ${res.status} from http://${CAMERA_IP}:81/stream`);
+        throw new Error(`HTTP ${res.status} from ${streamUrl}`);
       }
 
       const reader = res.body.getReader();
@@ -141,7 +164,7 @@ async function connectLoop() {
           ws.send(JSON.stringify({ type: 'hello', ...latest }));
         }, 15_000);
 
-        pumpMjpegToWs(ws, () => closed);
+        pumpMjpegToWs(ws, meta.deviceId || 'esp32-cam-01', () => closed);
       });
 
       ws.on('message', async (raw) => {
