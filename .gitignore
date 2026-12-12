@@ -6,6 +6,7 @@ backend/node_modules/
 # Build outputs
 frontend/dist/
 firmware/.pio/
+firmware/include/config.local.h
 
 # Environment & secrets
 backend/.env

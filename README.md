@@ -52,9 +52,10 @@ Open `http://localhost:5173` in your browser.
 
 ## Flashing the Physical ESP32-CAM (PlatformIO in VS Code)
 
-1. Edit `firmware/include/config.h`:
-   - Set `WIFI_SSID` and `WIFI_PASSWORD`
-   - Set `BACKEND_URL` to your PC's LAN IP (e.g. `http://192.168.1.100:4000`)
+1. Edit `firmware/include/config.h` before building. The checked-in values are placeholders, so the board cannot connect until you replace them:
+   - Set `WIFI_SSID` and `WIFI_PASSWORD` to the 2.4 GHz Wi-Fi network the ESP32-CAM will use.
+   - Set `BACKEND_URL` to the computer's LAN IP (e.g. `http://192.168.1.100:4000`), not `localhost` and not a public cloud URL.
+   - Keep the computer and ESP32-CAM on a network where they can reach each other. The backend pulls the MJPEG stream from the camera's private IP, so a backend hosted on Render/Vercel cannot reach a camera behind your home router without a network tunnel or VPN.
 2. Connect your ESP32-CAM:
    - **ESP32-CAM-MB USB shield**: Plug directly via USB.
    - **FTDI / CP2102 / CH340 USB-to-TTL**: Wire `5V -> 5V`, `GND -> GND`, `TX -> U0R`, `RX -> U0T`, and jumper **`GPIO 0 -> GND`** while booting into flash mode (remove jumper after flashing and press `RST`).
@@ -64,7 +65,7 @@ cd "c:\Users\Predator\Documents\esp32 cam\firmware"
 & "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe" run -t upload
 & "$env:USERPROFILE\.platformio\penv\Scripts\pio.exe" device monitor -b 115200
 ```
-Once booted on Wi-Fi, the ESP32-CAM sends heartbeats to `/api/devices/heartbeat` and appears online automatically in the React dashboard.
+Once booted on Wi-Fi, the ESP32-CAM sends heartbeats to `/api/devices/heartbeat` and appears online automatically in the React dashboard. Open `http://CAMERA_IP/health` from a device on the same LAN to confirm the board joined Wi-Fi. The stream is at `http://CAMERA_IP:81/stream`.
 
 ---
 
@@ -87,6 +88,16 @@ Once booted on Wi-Fi, the ESP32-CAM sends heartbeats to `/api/devices/heartbeat`
 2. Add the Environment Variable in Vercel:
    - `VITE_API_BASE_URL` = `https://your-render-service.onrender.com` (no trailing slash).
 3. Deploy! Once Vercel gives you your frontend URL (e.g. `https://home-camera.vercel.app`), update `CORS_ORIGIN` on Render from `*` to your Vercel URL.
+
+### 3. Stream Local ESP32-CAM to Render & Vercel (`bridge:cloud`)
+Because Render cannot directly reach a private home LAN IP like `192.168.1.83`, run the included outbound WebSocket bridge on your PC on the same Wi-Fi:
+```powershell
+cd "c:\Users\Predator\Documents\esp32 cam\backend"
+$env:CAMERA_IP="192.168.1.83"
+$env:CLOUD_URL="https://home-camera-backend.onrender.com"
+npm run bridge:cloud
+```
+Your physical ESP32-CAM will immediately appear **ONLINE** on Render and stream live video, backwards DVR, MP4 recordings, snapshots, and Flash/sensor controls to your Vercel URL.
 
 ---
 

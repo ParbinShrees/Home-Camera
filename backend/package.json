@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
+    "bridge:cloud": "node scripts/cloud-bridge.mjs",
     "build:render": "node scripts/prisma-sync.mjs --generate",
     "start:render": "node scripts/prisma-sync.mjs --push && node src/server.js",
     "db:generate": "prisma generate",

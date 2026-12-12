@@ -10,7 +10,8 @@ import { snapshotsRouter } from './routes/snapshots.js';
 import { systemRouter } from './routes/system.js';
 import { webhooksRouter } from './routes/webhooks.js';
 import { seedIfEmpty } from './seed.js';
-import { broadcast, initRealtime } from './services/realtime.js';
+import { handleIngestUpgrade } from './services/cloudIngest.js';
+import { broadcast, handleRealtimeUpgrade, initRealtime } from './services/realtime.js';
 import { stopAllRecordings } from './services/recorder.js';
 import { ensureStorageDirs } from './services/storage.js';
 import { streamManager } from './services/streamManager.js';
@@ -70,7 +71,20 @@ app.use((err, _req, res, _next) => {
 });
 
 const server = http.createServer(app);
-initRealtime(server);
+initRealtime();
+
+server.on('upgrade', (req, socket, head) => {
+  const pathname = (req.url || '').split('?')[0];
+  if (pathname === '/ws') {
+    handleRealtimeUpgrade(req, socket, head);
+    return;
+  }
+  if (pathname === '/ws/camera-ingest') {
+    handleIngestUpgrade(req, socket, head);
+    return;
+  }
+  socket.destroy();
+});
 
 let stalenessTimer = null;
 

@@ -34,7 +34,7 @@ async function run() {
   console.log('3. Fetching seeded cameras...');
   const { cameras } = await jsonFetch('/api/cameras');
   assert.ok(cameras.length >= 1, 'Expected at least 1 seeded camera');
-  const cam = cameras[0];
+  const cam = cameras.find((c) => c.isSimulator) || cameras[0];
   console.log(`   OK: ${cam.name} (${cam.deviceId}, status=${cam.status})`);
 
   console.log('4. Testing live MJPEG stream frames...');

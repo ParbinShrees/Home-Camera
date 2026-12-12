@@ -110,7 +110,7 @@ export const deviceHeartbeatHandler = handleHeartbeat;
 camerasRouter.get('/', async (_req, res, next) => {
   try {
     const cameras = await prisma.camera.findMany({
-      orderBy: [{ isSimulator: 'desc' }, { createdAt: 'asc' }],
+      orderBy: [{ isSimulator: 'asc' }, { createdAt: 'asc' }],
     });
     res.json({ cameras: cameras.map(serializeCamera) });
   } catch (err) {

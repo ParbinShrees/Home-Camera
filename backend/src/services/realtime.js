@@ -2,8 +2,8 @@ import { WebSocketServer } from 'ws';
 
 let wss = null;
 
-export function initRealtime(server) {
-  wss = new WebSocketServer({ server, path: '/ws' });
+export function initRealtime() {
+  wss = new WebSocketServer({ noServer: true });
   wss.on('connection', (socket) => {
     socket.send(
       JSON.stringify({
@@ -13,6 +13,16 @@ export function initRealtime(server) {
     );
   });
   return wss;
+}
+
+export function handleRealtimeUpgrade(req, socket, head) {
+  if (!wss) {
+    socket.destroy();
+    return;
+  }
+  wss.handleUpgrade(req, socket, head, (ws) => {
+    wss.emit('connection', ws, req);
+  });
 }
 
 export function broadcast(type, data) {

@@ -1,15 +1,26 @@
 #pragma once
 
+// Keep personal Wi-Fi and LAN settings in the ignored config.local.h file.
+#if __has_include("config.local.h")
+#include "config.local.h"
+#endif
+
 // ============================================================================
 // ESP32-CAM AI-Thinker Configuration
 // Edit your Wi-Fi credentials and Node.js backend IP before flashing.
 // ============================================================================
 
+#ifndef WIFI_SSID
 #define WIFI_SSID "YOUR_WIFI_SSID"
+#endif
+#ifndef WIFI_PASSWORD
 #define WIFI_PASSWORD "YOUR_WIFI_PASSWORD"
+#endif
 
 // Node.js backend server reachable from your ESP32-CAM on the same LAN
+#ifndef BACKEND_URL
 #define BACKEND_URL "http://192.168.1.100:4000"
+#endif
 
 // Unique device identity & optional shared key (must match backend DEVICE_API_KEY)
 #define DEVICE_ID "esp32-cam-01"

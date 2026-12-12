@@ -1,5 +1,6 @@
 import { config } from '../config.js';
 import { prisma } from '../db.js';
+import { isIngestConnected, sendCommandToIngest } from './cloudIngest.js';
 import { broadcast } from './realtime.js';
 import { saveFile } from './storage.js';
 import { streamManager } from './streamManager.js';
@@ -39,7 +40,16 @@ export async function applyControl(camera, variable, value) {
     [variable]: numericVal,
   };
 
-  if (!camera.isSimulator && camera.controlUrl) {
+  if (!camera.isSimulator && isIngestConnected(camera.id)) {
+    const payload = await sendCommandToIngest(camera.id, {
+      type: 'control',
+      var: variable,
+      val: numericVal,
+    });
+    if (payload?.settings) {
+      updatedSettings = { ...updatedSettings, ...payload.settings };
+    }
+  } else if (!camera.isSimulator && camera.controlUrl && !camera.controlUrl.startsWith('cloud-push://')) {
     const baseUrl = camera.controlUrl.replace(/\/+$/, '');
     const targetUrl = `${baseUrl}/control?var=${encodeURIComponent(variable)}&val=${encodeURIComponent(numericVal)}`;
     const res = await fetch(targetUrl, {
@@ -65,7 +75,10 @@ export async function applyControl(camera, variable, value) {
 }
 
 export async function fetchCameraStatus(camera) {
-  if (!camera.isSimulator && camera.controlUrl) {
+  if (!camera.isSimulator && isIngestConnected(camera.id)) {
+    return parseSettings(camera.settingsJson);
+  }
+  if (!camera.isSimulator && camera.controlUrl && !camera.controlUrl.startsWith('cloud-push://')) {
     try {
       const baseUrl = camera.controlUrl.replace(/\/+$/, '');
       const res = await fetch(`${baseUrl}/status`, {
@@ -91,7 +104,7 @@ export async function fetchCameraStatus(camera) {
 export async function captureSnapshot(camera, triggerType = 'manual') {
   let jpegBuffer = null;
 
-  if (!camera.isSimulator && camera.controlUrl) {
+  if (!camera.isSimulator && !isIngestConnected(camera.id) && camera.controlUrl && !camera.controlUrl.startsWith('cloud-push://')) {
     try {
       const baseUrl = camera.controlUrl.replace(/\/+$/, '');
       const res = await fetch(`${baseUrl}/capture`, {
@@ -165,8 +178,20 @@ export async function rebootCamera(camera) {
     return { ok: true, rebooting: true, simulator: true };
   }
 
-  if (!camera.controlUrl) {
-    throw new Error('Camera has no controlUrl configured');
+  if (!camera.isSimulator && isIngestConnected(camera.id)) {
+    const res = await sendCommandToIngest(camera.id, { type: 'reboot' });
+    await prisma.cameraEvent.create({
+      data: {
+        cameraId: camera.id,
+        type: 'camera.reboot',
+        payloadJson: JSON.stringify({ viaBridge: true }),
+      },
+    });
+    return res;
+  }
+
+  if (!camera.controlUrl || camera.controlUrl.startsWith('cloud-push://')) {
+    throw new Error('Camera is offline or has no reachable controlUrl');
   }
 
   const baseUrl = camera.controlUrl.replace(/\/+$/, '');

@@ -44,10 +44,21 @@ export function CameraPlayer({
   const [scrubTs, setScrubTs] = useState(null);
   const [recElapsedSec, setRecElapsedSec] = useState(0);
   const [streamNonce, setStreamNonce] = useState(0);
+  const [streamState, setStreamState] = useState('connecting');
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
 
   const activeRecording = camera?.activeRecording || null;
   const flashOn = Number(camera?.settings?.flash || 0) > 0;
+
+  useEffect(() => {
+    setStreamState('connecting');
+  }, [camera?.id, mode, streamNonce, dvrPlayTs, scrubTs]);
+
+  useEffect(() => {
+    if (streamState !== 'connecting' || mode === 'recording') return undefined;
+    const timer = setTimeout(() => setStreamState('error'), 10000);
+    return () => clearTimeout(timer);
+  }, [streamState, mode, camera?.id, streamNonce, dvrPlayTs, scrubTs]);
 
   // Poll DVR rolling buffer range while on a camera
   useEffect(() => {
@@ -235,7 +246,7 @@ export function CameraPlayer({
       </div>
 
       {/* Viewport */}
-      <div className="relative flex aspect-video w-full items-center justify-center bg-black">
+      <div className="relative flex aspect-video w-full items-center justify-center bg-slate-950">
         {mode === 'recording' && selectedRecording ? (
           <video
             ref={videoRef}
@@ -247,10 +258,46 @@ export function CameraPlayer({
           />
         ) : (
           <img
+            key={`${camera.id}-${mode}-${streamNonce}-${dvrPlayTs || scrubTs || 'live'}`}
             src={mediaSrc}
             alt={`${camera.name} ${mode}`}
-            className="h-full w-full object-contain select-none"
+            onLoad={() => setStreamState('live')}
+            onError={() => setStreamState('error')}
+            className={`h-full w-full object-contain select-none ${streamState === 'error' ? 'invisible' : ''}`}
           />
+        )}
+        {mode !== 'recording' && streamState !== 'live' && (
+          <div className="absolute inset-0 flex items-center justify-center p-6">
+            <div className="max-w-md rounded-2xl border border-slate-700/90 bg-slate-900/95 p-5 text-center shadow-2xl">
+              <div className={`mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-full ${streamState === 'error' ? 'bg-rose-500/15 text-rose-300' : 'bg-sky-500/15 text-sky-300'}`}>
+                {streamState === 'error' ? <Camera className="h-5 w-5" /> : <Radio className="h-5 w-5 animate-pulse" />}
+              </div>
+              <h3 className="text-sm font-semibold text-white">
+                {streamState === 'error' ? 'Camera stream unavailable' : 'Connecting to camera…'}
+              </h3>
+              <p className="mt-2 text-xs leading-5 text-slate-400">
+                {streamState === 'error'
+                  ? camera.isSimulator
+                    ? 'The simulator stream stopped. Check that the backend is running, then retry.'
+                    : `Check camera power and Wi-Fi, then open http://${camera.ipAddress || 'CAMERA_IP'}/health on the same network. The backend must also be able to reach the camera’s LAN IP.`
+                  : camera.status === 'ONLINE'
+                    ? 'Waiting for the first video frame.'
+                    : 'No recent heartbeat. Check the camera power, Wi-Fi credentials, and backend address in firmware/include/config.h.'}
+              </p>
+              {streamState === 'error' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStreamState('connecting');
+                    setStreamNonce((n) => n + 1);
+                  }}
+                  className="mt-4 inline-flex items-center gap-2 rounded-lg bg-sky-500 px-3.5 py-2 text-xs font-semibold text-slate-950 transition hover:bg-sky-400"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" /> Retry stream
+                </button>
+              )}
+            </div>
+          </div>
         )}
       </div>
 

@@ -23,6 +23,7 @@ class CameraStreamSession extends EventEmitter {
     this.latestTs = 0;
     this.viewerCount = 0;
     this.listenerCountExternal = 0;
+    this.externalIngest = false;
     this.chunkBuffer = Buffer.alloc(0);
     this.idleTimer = null;
   }
@@ -101,7 +102,7 @@ class CameraStreamSession extends EventEmitter {
   }
 
   startUpstream() {
-    if (!this.running) return;
+    if (!this.running || this.externalIngest) return;
     this.chunkBuffer = Buffer.alloc(0);
 
     if (this.camera.isSimulator) {
@@ -434,6 +435,23 @@ class StreamManager {
       session.listenerCountExternal = Math.max(0, session.listenerCountExternal - 1);
       session.scheduleIdleCheck();
     };
+  }
+
+  setExternalIngest(camera, active) {
+    const session = this.getOrCreateSession(camera);
+    session.externalIngest = Boolean(active);
+    if (active) {
+      session.clearIdleTimer();
+      session.running = true;
+    } else {
+      session.scheduleIdleCheck();
+    }
+    return session;
+  }
+
+  pushExternalFrame(camera, jpegBuffer) {
+    const session = this.setExternalIngest(camera, true);
+    session.pushJpegFrame(jpegBuffer);
   }
 
   stopCamera(cameraId) {
