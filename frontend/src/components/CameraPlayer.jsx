@@ -3,6 +3,7 @@ import {
   Activity,
   Camera,
   Circle,
+  Clock,
   Download,
   FastForward,
   Flashlight,
@@ -13,6 +14,7 @@ import {
   RotateCcw,
   Rewind,
   Square,
+  Wifi,
 } from 'lucide-react';
 import { api, apiUrl, formatDuration } from '../lib/api.js';
 
@@ -36,6 +38,8 @@ export function CameraPlayer({
     frameCount: 0,
     secondsAvailable: 0,
     maxBufferSeconds: 60,
+    liveFps: 0,
+    lastFrameTs: null,
   });
   const [dvrPlayTs, setDvrPlayTs] = useState(null);
   const [dvrOffsetSec, setDvrOffsetSec] = useState(0);
@@ -46,9 +50,16 @@ export function CameraPlayer({
   const [streamNonce, setStreamNonce] = useState(0);
   const [streamState, setStreamState] = useState('connecting');
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const activeRecording = camera?.activeRecording || null;
   const flashOn = Number(camera?.settings?.flash || 0) > 0;
+
+  // Live ticking 1-second wall-clock for accurate real-time HUD
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     setStreamState('connecting');
@@ -56,11 +67,11 @@ export function CameraPlayer({
 
   useEffect(() => {
     if (streamState !== 'connecting' || mode === 'recording') return undefined;
-    const timer = setTimeout(() => setStreamState('error'), 10000);
+    const timer = setTimeout(() => setStreamState('error'), 12000);
     return () => clearTimeout(timer);
   }, [streamState, mode, camera?.id, streamNonce, dvrPlayTs, scrubTs]);
 
-  // Poll DVR rolling buffer range while on a camera
+  // Poll DVR rolling buffer range & live FPS
   useEffect(() => {
     if (!camera?.id) return undefined;
     let cancelled = false;
@@ -75,14 +86,14 @@ export function CameraPlayer({
     };
 
     loadRange();
-    const timer = setInterval(loadRange, 2000);
+    const timer = setInterval(loadRange, 2500);
     return () => {
       cancelled = true;
       clearInterval(timer);
     };
   }, [camera?.id]);
 
-  // Live recording timer
+  // Live recording elapsed timer
   useEffect(() => {
     if (!activeRecording?.startedAt) {
       setRecElapsedSec(0);
@@ -100,7 +111,6 @@ export function CameraPlayer({
     return () => clearInterval(timer);
   }, [activeRecording?.startedAt]);
 
-  // Reset DVR state when switching back to live
   useEffect(() => {
     if (mode === 'live') {
       setDvrOffsetSec(0);
@@ -118,8 +128,8 @@ export function CameraPlayer({
 
   if (!camera) {
     return (
-      <div className="flex h-96 items-center justify-center rounded-2xl border border-slate-800 bg-slate-900/60 text-slate-400">
-        No camera selected.
+      <div className="flex aspect-video items-center justify-center rounded-2xl border border-slate-800 bg-slate-900/60 text-sm text-slate-400">
+        Connecting to cameras...
       </div>
     );
   }
@@ -176,38 +186,67 @@ export function CameraPlayer({
     }
   }
 
+  const displayClockTs =
+    mode === 'dvr' ? scrubTs || dvrPlayTs || nowMs - dvrOffsetSec * 1000 : nowMs;
+  const formattedClock = new Date(displayClockTs).toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+  const formattedDate = new Date(displayClockTs).toLocaleDateString([], {
+    month: 'short',
+    day: 'numeric',
+  });
+
+  const liveFps = dvrRange.liveFps || camera?.dvr?.liveFps || 0;
+  const freshAgeSec = dvrRange.lastFrameTs
+    ? Math.max(0, Math.round((nowMs - dvrRange.lastFrameTs) / 1000))
+    : null;
+
   return (
     <div
       ref={containerRef}
-      className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/90 shadow-2xl"
+      className="overflow-hidden rounded-2xl border border-slate-800/90 bg-slate-900/90 shadow-2xl"
     >
-      {/* Top HUD */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 bg-slate-950/80 px-4 py-3">
+      {/* Top Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 bg-slate-950/80 px-4 py-2.5">
         <div className="flex items-center gap-3">
           {mode === 'live' && (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-1 text-xs font-semibold text-emerald-300">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-300">
               <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
               LIVE
             </span>
           )}
           {mode === 'dvr' && (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-xs font-semibold text-amber-300">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 text-xs font-semibold text-amber-300">
               <History className="h-3.5 w-3.5" />
-              DVR TIME-SHIFT (-{dvrOffsetSec}s)
+              REWIND -{dvrOffsetSec}s
             </span>
           )}
           {mode === 'recording' && selectedRecording && (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-xs font-semibold text-sky-300">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/40 bg-sky-500/15 px-2.5 py-0.5 text-xs font-semibold text-sky-300">
               <Play className="h-3.5 w-3.5" />
-              PLAYBACK ({formatDuration(selectedRecording.durationSec)})
+              CLIP ({formatDuration(selectedRecording.durationSec)})
             </span>
           )}
 
           <div>
             <h2 className="text-sm font-semibold text-white">{camera.name}</h2>
-            <p className="text-xs text-slate-400">
-              {camera.isSimulator ? 'Virtual ESP32-CAM Simulator' : camera.ipAddress || camera.deviceId}
-              {camera.rssi != null ? ` • RSSI ${camera.rssi} dBm` : ''}
+            <p className="flex items-center gap-2 text-[11px] text-slate-400">
+              <span>
+                {camera.isSimulator
+                  ? 'Virtual Simulator'
+                  : camera.ipAddress || camera.deviceId}
+              </span>
+              {camera.rssi != null && (
+                <span className="inline-flex items-center gap-1 text-slate-400">
+                  <Wifi className="h-3 w-3 text-emerald-400" />
+                  {camera.rssi} dBm
+                </span>
+              )}
+              {mode === 'live' && liveFps > 0 && (
+                <span className="font-mono text-sky-300">{liveFps.toFixed(1)} FPS</span>
+              )}
             </p>
           </div>
         </div>
@@ -238,15 +277,15 @@ export function CameraPlayer({
             type="button"
             onClick={handleFullscreen}
             title="Fullscreen"
-            className="rounded-lg border border-slate-700 bg-slate-800/80 p-1.5 text-slate-300 transition hover:bg-slate-700 hover:text-white"
+            className="rounded-lg border border-slate-700/80 bg-slate-800/80 p-1.5 text-slate-300 transition hover:bg-slate-700 hover:text-white"
           >
             <Maximize2 className="h-4 w-4" />
           </button>
         </div>
       </div>
 
-      {/* Viewport */}
-      <div className="relative flex aspect-video w-full items-center justify-center bg-slate-950">
+      {/* Video Viewport */}
+      <div className="relative flex aspect-video w-full items-center justify-center bg-black">
         {mode === 'recording' && selectedRecording ? (
           <video
             ref={videoRef}
@@ -254,6 +293,7 @@ export function CameraPlayer({
             src={apiUrl(`/api/recordings/${selectedRecording.id}/video`)}
             controls
             autoPlay
+            playsInline
             className="h-full w-full object-contain"
           />
         ) : (
@@ -261,28 +301,61 @@ export function CameraPlayer({
             key={`${camera.id}-${mode}-${streamNonce}-${dvrPlayTs || scrubTs || 'live'}`}
             src={mediaSrc}
             alt={`${camera.name} ${mode}`}
+            decoding="async"
             onLoad={() => setStreamState('live')}
             onError={() => setStreamState('error')}
-            className={`h-full w-full object-contain select-none ${streamState === 'error' ? 'invisible' : ''}`}
+            className={`h-full w-full object-contain select-none transition-opacity duration-200 ${
+              streamState === 'error' ? 'opacity-0' : 'opacity-100'
+            }`}
           />
         )}
+
+        {/* Real-Time Live Wall-Clock & Freshness HUD Overlay */}
+        {mode !== 'recording' && streamState === 'live' && (
+          <div className="pointer-events-none absolute bottom-3 left-3 flex items-center gap-2 rounded-lg border border-white/10 bg-black/65 px-2.5 py-1 text-[11px] font-mono text-slate-100 backdrop-blur-md">
+            <Clock className="h-3 w-3 text-sky-400" />
+            <span>
+              {formattedDate} {formattedClock}
+            </span>
+            {mode === 'live' && freshAgeSec != null && freshAgeSec <= 3 && (
+              <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                REAL-TIME
+              </span>
+            )}
+            {mode === 'dvr' && (
+              <span className="rounded bg-amber-500/25 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                -{dvrOffsetSec}s
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* Connecting / Retry Overlay */}
         {mode !== 'recording' && streamState !== 'live' && (
-          <div className="absolute inset-0 flex items-center justify-center p-6">
-            <div className="max-w-md rounded-2xl border border-slate-700/90 bg-slate-900/95 p-5 text-center shadow-2xl">
-              <div className={`mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-full ${streamState === 'error' ? 'bg-rose-500/15 text-rose-300' : 'bg-sky-500/15 text-sky-300'}`}>
-                {streamState === 'error' ? <Camera className="h-5 w-5" /> : <Radio className="h-5 w-5 animate-pulse" />}
+          <div className="absolute inset-0 flex items-center justify-center bg-slate-950/70 p-6 backdrop-blur-xs">
+            <div className="max-w-sm rounded-2xl border border-slate-700/80 bg-slate-900/95 p-5 text-center shadow-2xl">
+              <div
+                className={`mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-full ${
+                  streamState === 'error'
+                    ? 'bg-rose-500/15 text-rose-300'
+                    : 'bg-sky-500/15 text-sky-300'
+                }`}
+              >
+                {streamState === 'error' ? (
+                  <Camera className="h-5 w-5" />
+                ) : (
+                  <Radio className="h-5 w-5 animate-pulse" />
+                )}
               </div>
               <h3 className="text-sm font-semibold text-white">
-                {streamState === 'error' ? 'Camera stream unavailable' : 'Connecting to camera…'}
+                {streamState === 'error' ? 'Camera stream paused' : 'Opening live stream…'}
               </h3>
-              <p className="mt-2 text-xs leading-5 text-slate-400">
+              <p className="mt-1.5 text-xs leading-5 text-slate-400">
                 {streamState === 'error'
                   ? camera.isSimulator
-                    ? 'The simulator stream stopped. Check that the backend is running, then retry.'
-                    : `Check camera power and Wi-Fi, then open http://${camera.ipAddress || 'CAMERA_IP'}/health on the same network. The backend must also be able to reach the camera’s LAN IP.`
-                  : camera.status === 'ONLINE'
-                    ? 'Waiting for the first video frame.'
-                    : 'No recent heartbeat. Check the camera power, Wi-Fi credentials, and backend address in firmware/include/config.h.'}
+                    ? 'The simulator stream stopped. Click Retry to reconnect.'
+                    : `Unable to pull live frames from ${camera.name}. Make sure the camera is powered on and connected.`
+                  : 'Fetching real-time frames from your ESP32-CAM...'}
               </p>
               {streamState === 'error' && (
                 <button
@@ -291,9 +364,9 @@ export function CameraPlayer({
                     setStreamState('connecting');
                     setStreamNonce((n) => n + 1);
                   }}
-                  className="mt-4 inline-flex items-center gap-2 rounded-lg bg-sky-500 px-3.5 py-2 text-xs font-semibold text-slate-950 transition hover:bg-sky-400"
+                  className="mt-4 inline-flex items-center gap-2 rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-sky-400"
                 >
-                  <RotateCcw className="h-3.5 w-3.5" /> Retry stream
+                  <RotateCcw className="h-3.5 w-3.5" /> Retry Stream
                 </button>
               )}
             </div>
@@ -301,12 +374,12 @@ export function CameraPlayer({
         )}
       </div>
 
-      {/* DVR Backwards Scrubber OR Recording Playback Controls */}
+      {/* DVR Time-Shift Scrubber OR Recording Playback Bar */}
       {mode === 'recording' && selectedRecording ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 bg-slate-950/70 px-4 py-2.5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 bg-slate-950/80 px-4 py-2.5 text-xs">
           <div className="flex items-center gap-2 text-slate-300">
-            <span>Recorded {new Date(selectedRecording.startedAt).toLocaleString()}</span>
-            <span className="rounded bg-slate-800 px-2 py-0.5 uppercase text-slate-300">
+            <span>{new Date(selectedRecording.startedAt).toLocaleString()}</span>
+            <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] uppercase text-slate-300">
               {selectedRecording.triggerType}
             </span>
           </div>
@@ -314,9 +387,10 @@ export function CameraPlayer({
             <button
               type="button"
               onClick={() => {
-                if (videoRef.current) videoRef.current.currentTime = Math.max(0, videoRef.current.currentTime - 10);
+                if (videoRef.current)
+                  videoRef.current.currentTime = Math.max(0, videoRef.current.currentTime - 10);
               }}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-slate-200 hover:bg-slate-700"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-slate-200 hover:bg-slate-700"
             >
               <Rewind className="h-3.5 w-3.5" /> -10s
             </button>
@@ -325,14 +399,14 @@ export function CameraPlayer({
               onClick={() => {
                 if (videoRef.current) videoRef.current.currentTime += 10;
               }}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-slate-200 hover:bg-slate-700"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-slate-200 hover:bg-slate-700"
             >
               +10s <FastForward className="h-3.5 w-3.5" />
             </button>
             <select
               value={playbackSpeed}
               onChange={(e) => setPlaybackSpeed(Number(e.target.value))}
-              className="rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-slate-200"
+              className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-slate-200"
             >
               <option value={0.5}>0.5x</option>
               <option value={1}>1x</option>
@@ -341,45 +415,40 @@ export function CameraPlayer({
             </select>
             <a
               href={apiUrl(`/api/recordings/${selectedRecording.id}/video?download=1`)}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-slate-200 hover:bg-slate-700"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-slate-200 hover:bg-slate-700"
             >
               <Download className="h-3.5 w-3.5" /> MP4
             </a>
           </div>
         </div>
       ) : (
-        <div className="border-t border-slate-800 bg-slate-950/70 px-4 py-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-            <div className="flex items-center gap-2">
+        <div className="border-t border-slate-800 bg-slate-950/75 px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 text-slate-400">
               <History className="h-3.5 w-3.5 text-amber-400" />
-              <span className="font-medium text-slate-200">See Backwards (Rolling DVR Buffer)</span>
-              <span>
-                {dvrRange.secondsAvailable}s buffered ({dvrRange.frameCount} frames)
+              <span className="font-medium text-slate-200">Instant Rewind</span>
+              <span className="text-[11px] text-slate-400">
+                {dvrRange.secondsAvailable}s buffered
               </span>
             </div>
             <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                disabled={!canSeekBack}
-                onClick={() => jumpBackwards(Math.min(maxBackSec, (dvrOffsetSec || 0) + 10))}
-                className="rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-slate-200 transition hover:bg-slate-700 disabled:opacity-40"
-              >
-                -10s
-              </button>
-              <button
-                type="button"
-                disabled={!canSeekBack}
-                onClick={() => jumpBackwards(Math.min(maxBackSec, (dvrOffsetSec || 0) + 30))}
-                className="rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-slate-200 transition hover:bg-slate-700 disabled:opacity-40"
-              >
-                -30s
-              </button>
+              {[5, 15, 30].map((sec) => (
+                <button
+                  key={sec}
+                  type="button"
+                  disabled={!canSeekBack}
+                  onClick={() => jumpBackwards(Math.min(maxBackSec, (dvrOffsetSec || 0) + sec))}
+                  className="rounded-md border border-slate-700/80 bg-slate-800/90 px-2 py-1 text-[11px] font-medium text-slate-200 transition hover:bg-slate-700 disabled:opacity-40"
+                >
+                  -{sec}s
+                </button>
+              ))}
               {mode === 'dvr' && (
                 <>
                   <select
                     value={dvrSpeed}
                     onChange={(e) => setDvrSpeed(Number(e.target.value))}
-                    className="rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-slate-200"
+                    className="rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-200"
                   >
                     <option value={0.5}>0.5x</option>
                     <option value={1}>1x</option>
@@ -391,7 +460,7 @@ export function CameraPlayer({
                       setStreamNonce((n) => n + 1);
                       onReturnToLive('live');
                     }}
-                    className="inline-flex items-center gap-1 rounded-md bg-emerald-500/20 px-2.5 py-1 font-medium text-emerald-300 hover:bg-emerald-500/30"
+                    className="inline-flex items-center gap-1 rounded-md bg-emerald-500/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/30"
                   >
                     <RotateCcw className="h-3 w-3" /> Live
                   </button>
@@ -400,8 +469,8 @@ export function CameraPlayer({
             </div>
           </div>
 
-          <div className="mt-2 flex items-center gap-3">
-            <span className="w-12 text-right font-mono text-[11px] text-slate-400">
+          <div className="mt-2.5 flex items-center gap-3">
+            <span className="w-11 text-right font-mono text-[11px] text-slate-400">
               -{maxBackSec}s
             </span>
             <input
@@ -417,22 +486,23 @@ export function CameraPlayer({
               style={{ direction: 'rtl' }}
               className="h-2 flex-1 cursor-pointer accent-amber-400 disabled:opacity-40"
             />
-            <span className="w-12 font-mono text-[11px] text-emerald-400">
-              {dvrOffsetSec === 0 ? 'LIVE' : `-${dvrOffsetSec}s`}
+            <span className="w-16 font-mono text-[11px] text-emerald-400">
+              {dvrOffsetSec === 0 ? '● LIVE' : formattedClock}
             </span>
           </div>
         </div>
       )}
 
-      {/* Primary Action Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 bg-slate-900 px-4 py-3">
+      {/* Mobile / Compact Action Strip (always handy below video) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 bg-slate-900/90 px-4 py-2.5">
         <div className="flex flex-wrap items-center gap-2">
           {activeRecording ? (
             <button
               type="button"
               disabled={busyAction === 'stop-rec'}
               onClick={onStopRecording}
-              className="inline-flex items-center gap-2 rounded-lg bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
+              title="Shortcut: R"
+              className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white shadow-lg shadow-rose-600/20 transition hover:bg-rose-500 disabled:opacity-50"
             >
               <Square className="h-3.5 w-3.5 fill-current" />
               Stop Recording
@@ -442,7 +512,8 @@ export function CameraPlayer({
               type="button"
               disabled={busyAction === 'start-rec'}
               onClick={onStartRecording}
-              className="inline-flex items-center gap-2 rounded-lg bg-rose-600/90 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
+              title="Shortcut: R"
+              className="inline-flex items-center gap-2 rounded-xl bg-rose-600/90 px-3.5 py-2 text-xs font-semibold text-white shadow-lg shadow-rose-600/15 transition hover:bg-rose-500 disabled:opacity-50"
             >
               <Circle className="h-3.5 w-3.5 fill-current" />
               Record MP4
@@ -453,7 +524,8 @@ export function CameraPlayer({
             type="button"
             disabled={busyAction === 'snapshot'}
             onClick={onCaptureSnapshot}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-100 transition hover:bg-slate-700 disabled:opacity-50"
+            title="Shortcut: S"
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-700/80 bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-100 transition hover:bg-slate-700 disabled:opacity-50"
           >
             <Camera className="h-3.5 w-3.5 text-sky-400" />
             Snapshot
@@ -463,24 +535,25 @@ export function CameraPlayer({
             type="button"
             disabled={busyAction === 'motion'}
             onClick={onSimulateMotion}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-100 transition hover:bg-slate-700 disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-700/80 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 transition hover:bg-slate-700 disabled:opacity-50"
           >
             <Activity className="h-3.5 w-3.5 text-amber-400" />
-            Simulate Motion + Webhook
+            Test Motion
           </button>
         </div>
 
         <button
           type="button"
           onClick={onToggleFlash}
-          className={`inline-flex items-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-semibold transition ${
+          title="Shortcut: F"
+          className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
             flashOn
-              ? 'border-amber-400/50 bg-amber-400/20 text-amber-200'
-              : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
+              ? 'border-amber-400/50 bg-amber-400/20 text-amber-200 shadow-lg shadow-amber-500/10'
+              : 'border-slate-700/80 bg-slate-800 text-slate-300 hover:bg-slate-700'
           }`}
         >
           <Flashlight className="h-3.5 w-3.5" />
-          Flash LED: {flashOn ? 'ON' : 'OFF'}
+          Flash: {flashOn ? 'ON' : 'OFF'}
         </button>
       </div>
     </div>

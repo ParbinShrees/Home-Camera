@@ -192,6 +192,23 @@ camerasRouter.get('/:id/stream', async (req, res, next) => {
   }
 });
 
+camerasRouter.get('/:id/poster', async (req, res, next) => {
+  try {
+    const camera = await prisma.camera.findUnique({ where: { id: req.params.id } });
+    if (!camera) return res.status(404).json({ error: 'Camera not found' });
+    const frame = await streamManager.getLatestFrame(camera, 4000);
+    res.writeHead(200, {
+      'Content-Type': 'image/jpeg',
+      'Content-Length': frame.length,
+      'Cache-Control': 'no-store',
+      'X-Frame-Timestamp': String(Date.now()),
+    });
+    res.end(frame);
+  } catch (err) {
+    next(err);
+  }
+});
+
 camerasRouter.get('/:id/dvr/range', async (req, res, next) => {
   try {
     const camera = await prisma.camera.findUnique({ where: { id: req.params.id } });

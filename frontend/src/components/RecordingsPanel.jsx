@@ -44,6 +44,8 @@ export function RecordingsPanel({
                     <img
                       src={apiUrl(`/api/recordings/${rec.id}/thumbnail`)}
                       alt="Recording thumbnail"
+                      loading="lazy"
+                      decoding="async"
                       className="h-full w-full object-cover"
                     />
                   ) : (
@@ -62,7 +64,7 @@ export function RecordingsPanel({
                       {new Date(rec.startedAt).toLocaleString()}
                     </span>
                     <span className="inline-flex items-center gap-1 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] uppercase text-slate-300">
-                      {rec.storageDriver === 's3' || rec.storageDriver === 'r2' ? (
+                      {['cloudinary', 'supabase', 'r2', 's3'].includes(rec.storageDriver) ? (
                         <Cloud className="h-3 w-3 text-sky-400" />
                       ) : (
                         <HardDrive className="h-3 w-3 text-emerald-400" />

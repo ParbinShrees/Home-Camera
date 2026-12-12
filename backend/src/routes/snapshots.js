@@ -42,6 +42,9 @@ snapshotsRouter.get('/:id/image', async (req, res, next) => {
     }
 
     const downloadName = req.query.download === '1' ? `snapshot_${snapshot.id}.jpg` : null;
+    if (!downloadName) {
+      res.setHeader('Cache-Control', 'public, max-age=3600, immutable');
+    }
     await streamLocalFileWithRange(req, res, loc.filePath, 'image/jpeg', downloadName);
   } catch (err) {
     next(err);

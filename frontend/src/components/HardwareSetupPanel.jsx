@@ -228,11 +228,25 @@ pio run -t upload
 pio device monitor -b 115200`}
             </pre>
             <p className="text-slate-400">
-              3. For <strong>Cloudflare R2 (10 GB free, $0 egress)</strong>, set{' '}
-              <code>STORAGE_DRIVER=r2</code>, <code>R2_ACCOUNT_ID</code>, <code>R2_BUCKET</code>,{' '}
-              <code>R2_ACCESS_KEY_ID</code>, and <code>R2_SECRET_ACCESS_KEY</code> on Render (or use{' '}
-              <code>STORAGE_DRIVER=s3</code> for AWS S3).
+              3. <strong>Free Persistent Cloud Storage (no card needed):</strong>
             </p>
+            <ul className="list-disc space-y-1 pl-4 text-slate-400">
+              <li>
+                <strong>Cloudinary CDN:</strong> Set <code>STORAGE_DRIVER=cloudinary</code>,{' '}
+                <code>CLOUDINARY_CLOUD_NAME</code>, <code>CLOUDINARY_API_KEY</code>, and{' '}
+                <code>CLOUDINARY_API_SECRET</code> on Render.
+              </li>
+              <li>
+                <strong>Supabase (DB + Storage):</strong> Point <code>DATABASE_URL</code> to
+                Supabase Postgres, run <code>infra/supabase-setup.sql</code>, and set{' '}
+                <code>STORAGE_DRIVER=supabase</code>, <code>SUPABASE_URL</code>,{' '}
+                <code>SUPABASE_SERVICE_ROLE_KEY</code>, <code>SUPABASE_STORAGE_BUCKET</code>.
+              </li>
+              <li>
+                <strong>Cloudflare R2 / AWS S3:</strong> Also supported via{' '}
+                <code>STORAGE_DRIVER=r2</code> or <code>STORAGE_DRIVER=s3</code>.
+              </li>
+            </ul>
           </div>
         </div>
       </div>

@@ -44,6 +44,18 @@ export const config = {
         : ''),
     publicUrl: (process.env.R2_PUBLIC_URL || '').replace(/\/+$/, ''),
   },
+  supabase: {
+    url: (process.env.SUPABASE_URL || '').replace(/\/+$/, ''),
+    serviceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY || '',
+    bucket: process.env.SUPABASE_STORAGE_BUCKET || 'esp32-cam-media',
+    isPublic: (process.env.SUPABASE_STORAGE_PUBLIC || 'false').toLowerCase() === 'true',
+  },
+  cloudinary: {
+    cloudName: (process.env.CLOUDINARY_CLOUD_NAME || '').trim(),
+    apiKey: (process.env.CLOUDINARY_API_KEY || '').trim(),
+    apiSecret: (process.env.CLOUDINARY_API_SECRET || '').trim(),
+    folder: (process.env.CLOUDINARY_FOLDER || 'esp32-cam').replace(/^\/+|\/+$/g, ''),
+  },
   dvrBufferSeconds: Math.max(10, Number(process.env.DVR_BUFFER_SECONDS || 60)),
   maxRecordingSeconds: Math.max(10, Number(process.env.MAX_RECORDING_SECONDS || 1800)),
   autoRecordOnMotion: (process.env.AUTO_RECORD_ON_MOTION || 'true').toLowerCase() === 'true',

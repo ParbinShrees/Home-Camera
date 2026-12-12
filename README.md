@@ -101,6 +101,31 @@ Your physical ESP32-CAM will immediately appear **ONLINE** on Render and stream 
 
 ---
 
+## Free Cloud Storage & Database: Supabase + Cloudinary (No Credit Card Required)
+
+### Option A: Cloudinary (Free Global CDN for MP4 Recordings & Snapshots)
+In **Render → `home-camera-backend` → Environment**, set:
+```env
+STORAGE_DRIVER=cloudinary
+CLOUDINARY_CLOUD_NAME=your_cloud_name
+CLOUDINARY_API_KEY=your_api_key
+CLOUDINARY_API_SECRET=your_api_secret
+CLOUDINARY_FOLDER=esp32-cam
+```
+Recordings and snapshots upload to Cloudinary and stream straight from Cloudinary's CDN with instant seeking.
+
+### Option B: Supabase (PostgreSQL Database + 1 GB Free Storage)
+1. Set `DATABASE_URL` in Render to your Supabase PostgreSQL pooler connection string, then run `infra/supabase-setup.sql` in the Supabase SQL Editor (enables RLS on public tables and creates the private `esp32-cam-media` bucket).
+2. In Render Environment, set:
+```env
+STORAGE_DRIVER=supabase
+SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=your_service_role_key
+SUPABASE_STORAGE_BUCKET=esp32-cam-media
+```
+
+---
+
 ## Free Cloud Storage with Cloudflare R2 (10 GB Free, $0 Egress)
 
 Render's free filesystem is ephemeral (files reset on redeploy). To persist all MP4 recordings and snapshots for free on Cloudflare R2:

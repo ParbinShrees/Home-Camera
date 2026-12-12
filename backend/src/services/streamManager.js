@@ -19,6 +19,7 @@ class CameraStreamSession extends EventEmitter {
     this.abortController = null;
     this.reconnectTimer = null;
     this.dvrFrames = [];
+    this.recentFrameTs = [];
     this.latestFrame = null;
     this.latestTs = 0;
     this.viewerCount = 0;
@@ -62,6 +63,11 @@ class CameraStreamSession extends EventEmitter {
     const now = Date.now();
     this.latestFrame = frameBuffer;
     this.latestTs = now;
+    this.recentFrameTs.push(now);
+    const fpsCutoff = now - 3000;
+    while (this.recentFrameTs.length > 0 && this.recentFrameTs[0] < fpsCutoff) {
+      this.recentFrameTs.shift();
+    }
 
     this.dvrFrames.push({ ts: now, buffer: frameBuffer });
     const cutoff = now - config.dvrBufferSeconds * 1000;
@@ -206,7 +212,19 @@ class CameraStreamSession extends EventEmitter {
     }, delayMs);
   }
 
+  getLiveFps() {
+    const now = Date.now();
+    const fpsCutoff = now - 3000;
+    while (this.recentFrameTs.length > 0 && this.recentFrameTs[0] < fpsCutoff) {
+      this.recentFrameTs.shift();
+    }
+    if (this.recentFrameTs.length < 2) return this.recentFrameTs.length;
+    const spanSec = Math.max(0.5, (now - this.recentFrameTs[0]) / 1000);
+    return Math.round((this.recentFrameTs.length / spanSec) * 10) / 10;
+  }
+
   getDvrRange() {
+    const liveFps = this.getLiveFps();
     if (this.dvrFrames.length === 0) {
       return {
         oldestTs: null,
@@ -214,6 +232,8 @@ class CameraStreamSession extends EventEmitter {
         frameCount: 0,
         secondsAvailable: 0,
         maxBufferSeconds: config.dvrBufferSeconds,
+        liveFps,
+        lastFrameTs: this.latestTs || null,
       };
     }
     const oldestTs = this.dvrFrames[0].ts;
@@ -224,6 +244,8 @@ class CameraStreamSession extends EventEmitter {
       frameCount: this.dvrFrames.length,
       secondsAvailable: Math.max(0, Math.round((newestTs - oldestTs) / 1000)),
       maxBufferSeconds: config.dvrBufferSeconds,
+      liveFps,
+      lastFrameTs: this.latestTs || newestTs,
     };
   }
 
@@ -295,16 +317,20 @@ class StreamManager {
   }
 
   writeMjpegHeaders(res) {
+    res.socket?.setNoDelay?.(true);
     res.writeHead(200, {
       'Content-Type': `multipart/x-mixed-replace; boundary=${MJPEG_BOUNDARY}`,
       'Cache-Control': 'no-cache, no-store, must-revalidate',
       Pragma: 'no-cache',
       Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
     });
   }
 
   writeMjpegFrame(res, frameBuffer) {
     if (res.writableEnded || res.destroyed) return false;
+    // Drop stale frames if a slow viewer socket has >64KB buffered so video stays real-time live
+    if (res.writableLength > 64 * 1024) return false;
     const header = `--${MJPEG_BOUNDARY}\r\nContent-Type: image/jpeg\r\nContent-Length: ${frameBuffer.length}\r\n\r\n`;
     res.write(header);
     res.write(frameBuffer);

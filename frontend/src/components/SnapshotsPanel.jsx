@@ -31,6 +31,8 @@ export function SnapshotsPanel({ snapshots, onDeleteSnapshot }) {
                 <img
                   src={apiUrl(`/api/snapshots/${snap.id}/image`)}
                   alt="Snapshot"
+                  loading="lazy"
+                  decoding="async"
                   className="h-full w-full object-cover transition hover:opacity-90"
                 />
               </button>

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -10,6 +11,27 @@ import {
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { config } from '../config.js';
 
+export function signCloudinaryParams(params, apiSecret) {
+  const serialized = Object.keys(params)
+    .filter((k) => params[k] !== undefined && params[k] !== null && params[k] !== '')
+    .sort()
+    .map((k) => `${k}=${params[k]}`)
+    .join('&');
+  return crypto.createHash('sha1').update(`${serialized}${apiSecret}`).digest('hex');
+}
+
+export function parseCloudinaryKey(storageKey) {
+  const parts = String(storageKey || '').split('|');
+  if (parts.length >= 3) {
+    return {
+      resourceType: parts[0],
+      publicId: parts[1],
+      secureUrl: parts.slice(2).join('|'),
+    };
+  }
+  return { resourceType: 'auto', publicId: '', secureUrl: storageKey };
+}
+
 export function resolveObjectStorageConfig(cfg = config) {
   const r2Endpoint =
     (cfg.r2?.endpoint || '').replace(/\/+$/, '') ||
@@ -20,23 +42,62 @@ export function resolveObjectStorageConfig(cfg = config) {
   const s3Configured = Boolean(
     cfg.aws?.bucket && cfg.aws?.accessKeyId && cfg.aws?.secretAccessKey
   );
+  const supabaseConfigured = Boolean(
+    cfg.supabase?.url && cfg.supabase?.serviceRoleKey && cfg.supabase?.bucket
+  );
+  const cloudinaryConfigured = Boolean(
+    cfg.cloudinary?.cloudName && cfg.cloudinary?.apiKey && cfg.cloudinary?.apiSecret
+  );
 
-  if (cfg.storageDriver === 'r2' || (cfg.storageDriver === 'local' && r2Configured && process.env.AUTO_ENABLE_R2 === 'true')) {
-    if (r2Configured) {
-      return {
-        provider: 'r2',
-        label: 'Cloudflare R2',
-        bucket: cfg.r2.bucket,
-        region: 'auto',
-        endpoint: r2Endpoint,
-        accessKeyId: cfg.r2.accessKeyId,
-        secretAccessKey: cfg.r2.secretAccessKey,
-        publicUrl: (cfg.r2.publicUrl || '').replace(/\/+$/, ''),
-        forcePathStyle: true,
-        r2Configured,
-        s3Configured,
-      };
-    }
+  const flags = {
+    r2Configured,
+    s3Configured,
+    supabaseConfigured,
+    cloudinaryConfigured,
+  };
+
+  if (cfg.storageDriver === 'cloudinary' && cloudinaryConfigured) {
+    return {
+      provider: 'cloudinary',
+      label: 'Cloudinary',
+      bucket: cfg.cloudinary.folder || 'esp32-cam',
+      region: 'global-cdn',
+      endpoint: `https://api.cloudinary.com/v1_1/${cfg.cloudinary.cloudName}`,
+      cloudName: cfg.cloudinary.cloudName,
+      apiKey: cfg.cloudinary.apiKey,
+      apiSecret: cfg.cloudinary.apiSecret,
+      folder: cfg.cloudinary.folder || 'esp32-cam',
+      ...flags,
+    };
+  }
+
+  if (cfg.storageDriver === 'supabase' && supabaseConfigured) {
+    return {
+      provider: 'supabase',
+      label: 'Supabase Storage',
+      bucket: cfg.supabase.bucket,
+      region: 'supabase',
+      endpoint: `${cfg.supabase.url}/storage/v1`,
+      url: cfg.supabase.url,
+      serviceRoleKey: cfg.supabase.serviceRoleKey,
+      isPublic: Boolean(cfg.supabase.isPublic),
+      ...flags,
+    };
+  }
+
+  if (cfg.storageDriver === 'r2' && r2Configured) {
+    return {
+      provider: 'r2',
+      label: 'Cloudflare R2',
+      bucket: cfg.r2.bucket,
+      region: 'auto',
+      endpoint: r2Endpoint,
+      accessKeyId: cfg.r2.accessKeyId,
+      secretAccessKey: cfg.r2.secretAccessKey,
+      publicUrl: (cfg.r2.publicUrl || '').replace(/\/+$/, ''),
+      forcePathStyle: true,
+      ...flags,
+    };
   }
 
   if (cfg.storageDriver === 's3' && s3Configured) {
@@ -50,8 +111,7 @@ export function resolveObjectStorageConfig(cfg = config) {
       secretAccessKey: cfg.aws.secretAccessKey,
       publicUrl: '',
       forcePathStyle: Boolean(cfg.aws.endpoint),
-      r2Configured,
-      s3Configured,
+      ...flags,
     };
   }
 
@@ -65,8 +125,7 @@ export function resolveObjectStorageConfig(cfg = config) {
     secretAccessKey: '',
     publicUrl: '',
     forcePathStyle: false,
-    r2Configured,
-    s3Configured,
+    ...flags,
   };
 }
 
@@ -74,7 +133,7 @@ let cachedClient = null;
 let cachedSignature = '';
 
 function getObjectClient(resolved = resolveObjectStorageConfig()) {
-  if (resolved.provider === 'local') return null;
+  if (resolved.provider !== 'r2' && resolved.provider !== 's3') return null;
   const sig = `${resolved.provider}|${resolved.endpoint}|${resolved.region}|${resolved.bucket}|${resolved.accessKeyId}`;
   if (!cachedClient || cachedSignature !== sig) {
     const clientConfig = {
@@ -83,7 +142,6 @@ function getObjectClient(resolved = resolveObjectStorageConfig()) {
         accessKeyId: resolved.accessKeyId,
         secretAccessKey: resolved.secretAccessKey,
       },
-      // Required for Cloudflare R2 compatibility with AWS SDK v3 >= 3.729
       requestChecksumCalculation: 'WHEN_REQUIRED',
       responseChecksumValidation: 'WHEN_REQUIRED',
     };
@@ -110,6 +168,8 @@ export function getStorageStatus() {
     configuredDriver: config.storageDriver,
     s3Configured: resolved.s3Configured,
     r2Configured: resolved.r2Configured,
+    supabaseConfigured: resolved.supabaseConfigured,
+    cloudinaryConfigured: resolved.cloudinaryConfigured,
     bucket: resolved.bucket,
     region: resolved.region,
     endpoint: resolved.endpoint || null,
@@ -130,9 +190,147 @@ export function resolveLocalPath(key) {
   return fullPath;
 }
 
+function encodeStoragePath(key) {
+  return String(key)
+    .replace(/^\/+/, '')
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+}
+
+async function uploadToSupabase(resolved, key, body, contentType) {
+  const encodedPath = encodeStoragePath(key);
+  const res = await fetch(`${resolved.url}/storage/v1/object/${resolved.bucket}/${encodedPath}`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${resolved.serviceRoleKey}`,
+      apikey: resolved.serviceRoleKey,
+      'Content-Type': contentType,
+      'x-upsert': 'true',
+    },
+    body,
+    signal: AbortSignal.timeout(60_000),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Supabase Storage upload failed (HTTP ${res.status}): ${errText.slice(0, 200)}`);
+  }
+  return { storageDriver: 'supabase', storageKey: key, sizeBytes: body.length };
+}
+
+async function getSupabaseUrl(resolved, key) {
+  const encodedPath = encodeStoragePath(key);
+  if (resolved.isPublic) {
+    return `${resolved.url}/storage/v1/object/public/${resolved.bucket}/${encodedPath}`;
+  }
+  const res = await fetch(
+    `${resolved.url}/storage/v1/object/sign/${resolved.bucket}/${encodedPath}`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${resolved.serviceRoleKey}`,
+        apikey: resolved.serviceRoleKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ expiresIn: 3600 }),
+      signal: AbortSignal.timeout(10_000),
+    }
+  );
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Supabase Storage sign failed (HTTP ${res.status}): ${errText.slice(0, 200)}`);
+  }
+  const data = await res.json();
+  const signedPath = data.signedURL || data.signedUrl;
+  if (!signedPath) throw new Error('Supabase Storage did not return signedURL');
+  return signedPath.startsWith('http')
+    ? signedPath
+    : `${resolved.url}/storage/v1${signedPath.startsWith('/') ? '' : '/'}${signedPath}`;
+}
+
+async function deleteFromSupabase(resolved, key) {
+  const encodedPath = encodeStoragePath(key);
+  await fetch(`${resolved.url}/storage/v1/object/${resolved.bucket}/${encodedPath}`, {
+    method: 'DELETE',
+    headers: {
+      Authorization: `Bearer ${resolved.serviceRoleKey}`,
+      apikey: resolved.serviceRoleKey,
+    },
+    signal: AbortSignal.timeout(15_000),
+  }).catch(() => {});
+}
+
+async function uploadToCloudinary(resolved, key, body, contentType) {
+  const resourceType = contentType.startsWith('video/') ? 'video' : 'image';
+  const timestamp = Math.floor(Date.now() / 1000);
+  const cleanPublicId = key.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9/_-]/g, '_');
+  const paramsToSign = {
+    folder: resolved.folder,
+    public_id: cleanPublicId,
+    timestamp,
+  };
+  const signature = signCloudinaryParams(paramsToSign, resolved.apiSecret);
+
+  const form = new FormData();
+  const filename = path.basename(key);
+  form.append('file', new Blob([body], { type: contentType }), filename);
+  form.append('api_key', resolved.apiKey);
+  form.append('timestamp', String(timestamp));
+  form.append('folder', resolved.folder);
+  form.append('public_id', cleanPublicId);
+  form.append('signature', signature);
+
+  const res = await fetch(
+    `https://api.cloudinary.com/v1_1/${resolved.cloudName}/${resourceType}/upload`,
+    {
+      method: 'POST',
+      body: form,
+      signal: AbortSignal.timeout(90_000),
+    }
+  );
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Cloudinary upload failed (HTTP ${res.status}): ${errText.slice(0, 200)}`);
+  }
+  const data = await res.json();
+  const storageKey = `${resourceType}|${data.public_id}|${data.secure_url}`;
+  return {
+    storageDriver: 'cloudinary',
+    storageKey,
+    sizeBytes: Number(data.bytes || body.length),
+  };
+}
+
+async function deleteFromCloudinary(resolved, storageKey) {
+  const { resourceType, publicId } = parseCloudinaryKey(storageKey);
+  if (!publicId || resourceType === 'auto') return;
+  const timestamp = Math.floor(Date.now() / 1000);
+  const signature = signCloudinaryParams({ public_id: publicId, timestamp }, resolved.apiSecret);
+  const form = new FormData();
+  form.append('public_id', publicId);
+  form.append('api_key', resolved.apiKey);
+  form.append('timestamp', String(timestamp));
+  form.append('signature', signature);
+  await fetch(`https://api.cloudinary.com/v1_1/${resolved.cloudName}/${resourceType}/destroy`, {
+    method: 'POST',
+    body: form,
+    signal: AbortSignal.timeout(15_000),
+  }).catch(() => {});
+}
+
 export async function saveFile({ key, filePath, buffer, contentType }) {
   await ensureStorageDirs();
   const resolved = resolveObjectStorageConfig();
+
+  if (resolved.provider === 'cloudinary') {
+    const body = buffer ?? (await fsp.readFile(filePath));
+    return uploadToCloudinary(resolved, key, body, contentType);
+  }
+
+  if (resolved.provider === 'supabase') {
+    const body = buffer ?? (await fsp.readFile(filePath));
+    return uploadToSupabase(resolved, key, body, contentType);
+  }
 
   if (resolved.provider === 'r2' || resolved.provider === 's3') {
     const client = getObjectClient(resolved);
@@ -160,14 +358,30 @@ export async function saveFile({ key, filePath, buffer, contentType }) {
 }
 
 export async function getStreamOrSignedUrl({ key, storageDriver }) {
+  if (storageDriver === 'cloudinary') {
+    const { secureUrl } = parseCloudinaryKey(key);
+    return { mode: 'redirect', url: secureUrl };
+  }
+
+  if (storageDriver === 'supabase') {
+    const resolved = resolveObjectStorageConfig({ ...config, storageDriver: 'supabase' });
+    if (resolved.provider !== 'supabase') {
+      throw new Error('Object stored on Supabase Storage but Supabase credentials are not configured');
+    }
+    const url = await getSupabaseUrl(resolved, key);
+    return { mode: 'redirect', url };
+  }
+
   if (storageDriver === 'r2' || storageDriver === 's3') {
-    const resolved = resolveObjectStorageConfig();
+    const resolved = resolveObjectStorageConfig({ ...config, storageDriver });
     if (storageDriver === 'r2' && resolved.publicUrl) {
       return { mode: 'redirect', url: `${resolved.publicUrl}/${key}` };
     }
     const client = getObjectClient(resolved);
     if (!client) {
-      throw new Error(`Object stored on ${storageDriver.toUpperCase()} but credentials are not configured`);
+      throw new Error(
+        `Object stored on ${storageDriver.toUpperCase()} but credentials are not configured`
+      );
     }
     const url = await getSignedUrl(
       client,
@@ -227,8 +441,22 @@ export async function streamLocalFileWithRange(req, res, filePath, contentType, 
 
 export async function deleteFile({ key, storageDriver }) {
   if (!key) return;
+  if (storageDriver === 'cloudinary') {
+    const resolved = resolveObjectStorageConfig({ ...config, storageDriver: 'cloudinary' });
+    if (resolved.provider === 'cloudinary') {
+      await deleteFromCloudinary(resolved, key);
+    }
+    return;
+  }
+  if (storageDriver === 'supabase') {
+    const resolved = resolveObjectStorageConfig({ ...config, storageDriver: 'supabase' });
+    if (resolved.provider === 'supabase') {
+      await deleteFromSupabase(resolved, key);
+    }
+    return;
+  }
   if (storageDriver === 'r2' || storageDriver === 's3') {
-    const resolved = resolveObjectStorageConfig();
+    const resolved = resolveObjectStorageConfig({ ...config, storageDriver });
     const client = getObjectClient(resolved);
     if (!client) return;
     await client.send(

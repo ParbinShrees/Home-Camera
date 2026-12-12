@@ -96,6 +96,7 @@ recordingsRouter.get('/recordings/:id/thumbnail', async (req, res, next) => {
       return res.redirect(302, loc.url);
     }
 
+    res.setHeader('Cache-Control', 'public, max-age=3600, immutable');
     await streamLocalFileWithRange(req, res, loc.filePath, 'image/jpeg');
   } catch (err) {
     next(err);

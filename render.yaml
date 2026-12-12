@@ -30,7 +30,21 @@ services:
         generateValue: true
       - key: DEVICE_API_KEY
         generateValue: true
-      # Optional: Set STORAGE_DRIVER=r2 (Cloudflare R2 10GB free) or STORAGE_DRIVER=s3 (AWS S3)
+      # Optional: Set STORAGE_DRIVER=cloudinary, supabase, r2, or s3 for persistent cloud media storage
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+      - key: CLOUDINARY_FOLDER
+        value: esp32-cam
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPABASE_STORAGE_BUCKET
+        value: esp32-cam-media
       - key: R2_ACCOUNT_ID
         sync: false
       - key: R2_BUCKET
