@@ -2,7 +2,7 @@ import { WebSocket } from 'ws';
 
 const CLOUD_URL = (process.env.CLOUD_URL || 'https://home-camera-backend.onrender.com').replace(/\/+$/, '');
 const CAMERA_IP = (process.env.CAMERA_IP || '192.168.1.83').trim();
-const MAX_FPS = Math.max(1, Number(process.env.MAX_FPS || 8));
+const MAX_FPS = Math.max(1, Number(process.env.MAX_FPS || 4));
 const DEVICE_API_KEY = process.env.DEVICE_API_KEY || 'dev-esp32-secret-key';
 
 const JPEG_SOI = Buffer.from([0xff, 0xd8]);
@@ -125,7 +125,7 @@ async function pumpMjpegToWs(ws, deviceId, isClosed, onFrameSent) {
           const now = Date.now();
           if (
             ws.readyState === 1 &&
-            ws.bufferedAmount < 512 * 1024 &&
+            ws.bufferedAmount < 64 * 1024 &&
             now - lastSentAt >= minIntervalMs
           ) {
             lastSentAt = now;
@@ -196,8 +196,8 @@ async function connectLoop() {
           pongTimeout = setTimeout(() => {
             console.warn('[CloudBridge] Keepalive pong timeout, reconnecting...');
             ws.terminate();
-          }, 20_000);
-        }, 20_000);
+          }, 30_000);
+        }, 25_000);
 
         statsTimer = setInterval(() => {
           console.log(`[CloudBridge] Active: sent ${framesThisMinute} frames/min`);
