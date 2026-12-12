@@ -16,7 +16,7 @@ import {
   Square,
   Wifi,
 } from 'lucide-react';
-import { api, apiUrl, formatDuration } from '../lib/api.js';
+import { api, apiUrl, formatDuration, wsUrl } from '../lib/api.js';
 
 export function CameraPlayer({
   camera,
@@ -32,6 +32,7 @@ export function CameraPlayer({
 }) {
   const containerRef = useRef(null);
   const videoRef = useRef(null);
+  const canvasRef = useRef(null);
   const [dvrRange, setDvrRange] = useState({
     oldestTs: null,
     newestTs: null,
@@ -49,6 +50,8 @@ export function CameraPlayer({
   const [recElapsedSec, setRecElapsedSec] = useState(0);
   const [streamNonce, setStreamNonce] = useState(0);
   const [streamState, setStreamState] = useState('connecting');
+  const [clientFps, setClientFps] = useState(0);
+  const [lastFrameReceivedAt, setLastFrameReceivedAt] = useState(null);
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -63,11 +66,91 @@ export function CameraPlayer({
 
   useEffect(() => {
     setStreamState('connecting');
+    setClientFps(0);
   }, [camera?.id, mode, streamNonce, dvrPlayTs, scrubTs]);
+
+  // Real-time binary WebSocket video stream for Live mode (bypasses Render/Cloudflare HTTP MJPEG proxy buffering!)
+  useEffect(() => {
+    if (!camera?.id || mode !== 'live') return undefined;
+    let disposed = false;
+    let ws = null;
+    let reconnectTimer = null;
+    let decoding = false;
+    let pendingBlob = null;
+    const frameTimes = [];
+
+    const drawNext = async () => {
+      if (disposed || decoding || !pendingBlob) return;
+      decoding = true;
+      const blob = pendingBlob;
+      pendingBlob = null;
+      try {
+        const bmp = await createImageBitmap(blob);
+        const canvas = canvasRef.current;
+        if (!disposed && canvas) {
+          if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
+            canvas.width = bmp.width;
+            canvas.height = bmp.height;
+          }
+          const ctx = canvas.getContext('2d');
+          ctx?.drawImage(bmp, 0, 0);
+          const now = Date.now();
+          setStreamState('live');
+          setLastFrameReceivedAt(now);
+          frameTimes.push(now);
+          while (frameTimes.length > 0 && frameTimes[0] < now - 3000) {
+            frameTimes.shift();
+          }
+          if (frameTimes.length >= 2) {
+            const span = Math.max(0.5, (now - frameTimes[0]) / 1000);
+            setClientFps(Math.round((frameTimes.length / span) * 10) / 10);
+          }
+        }
+        bmp.close();
+      } catch {
+        // Ignore corrupt partial frame
+      } finally {
+        decoding = false;
+        if (!disposed && pendingBlob) {
+          drawNext();
+        }
+      }
+    };
+
+    const connect = () => {
+      if (disposed) return;
+      ws = new WebSocket(wsUrl(`/ws/viewer?cameraId=${encodeURIComponent(camera.id)}`));
+      ws.binaryType = 'blob';
+
+      ws.onmessage = (event) => {
+        if (disposed || !(event.data instanceof Blob)) return;
+        pendingBlob = event.data;
+        drawNext();
+      };
+
+      ws.onclose = () => {
+        if (!disposed) {
+          reconnectTimer = setTimeout(connect, 1500);
+        }
+      };
+
+      ws.onerror = () => {
+        ws?.close();
+      };
+    };
+
+    connect();
+
+    return () => {
+      disposed = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      ws?.close();
+    };
+  }, [camera?.id, mode, streamNonce]);
 
   useEffect(() => {
     if (streamState !== 'connecting' || mode === 'recording') return undefined;
-    const timer = setTimeout(() => setStreamState('error'), 12000);
+    const timer = setTimeout(() => setStreamState('error'), 15000);
     return () => clearTimeout(timer);
   }, [streamState, mode, camera?.id, streamNonce, dvrPlayTs, scrubTs]);
 
@@ -198,10 +281,13 @@ export function CameraPlayer({
     day: 'numeric',
   });
 
-  const liveFps = dvrRange.liveFps || camera?.dvr?.liveFps || 0;
-  const freshAgeSec = dvrRange.lastFrameTs
-    ? Math.max(0, Math.round((nowMs - dvrRange.lastFrameTs) / 1000))
-    : null;
+  const liveFps = clientFps || dvrRange.liveFps || camera?.dvr?.liveFps || 0;
+  const freshAgeSec =
+    lastFrameReceivedAt != null
+      ? Math.max(0, Math.round((nowMs - lastFrameReceivedAt) / 1000))
+      : dvrRange.lastFrameTs
+        ? Math.max(0, Math.round((nowMs - dvrRange.lastFrameTs) / 1000))
+        : null;
 
   return (
     <div
@@ -296,9 +382,16 @@ export function CameraPlayer({
             playsInline
             className="h-full w-full object-contain"
           />
+        ) : mode === 'live' ? (
+          <canvas
+            ref={canvasRef}
+            className={`h-full w-full object-contain select-none transition-opacity duration-200 ${
+              streamState === 'live' ? 'opacity-100' : 'opacity-0'
+            }`}
+          />
         ) : (
           <img
-            key={`${camera.id}-${mode}-${streamNonce}-${dvrPlayTs || scrubTs || 'live'}`}
+            key={`${camera.id}-${mode}-${streamNonce}-${dvrPlayTs || scrubTs || 'dvr'}`}
             src={mediaSrc}
             alt={`${camera.name} ${mode}`}
             decoding="async"

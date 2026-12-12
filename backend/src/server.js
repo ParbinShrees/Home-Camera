@@ -12,6 +12,7 @@ import { webhooksRouter } from './routes/webhooks.js';
 import { seedIfEmpty } from './seed.js';
 import { handleIngestUpgrade } from './services/cloudIngest.js';
 import { broadcast, handleRealtimeUpgrade, initRealtime } from './services/realtime.js';
+import { handleViewerUpgrade } from './services/wsViewer.js';
 import { stopAllRecordings } from './services/recorder.js';
 import { ensureStorageDirs } from './services/storage.js';
 import { streamManager } from './services/streamManager.js';
@@ -81,6 +82,10 @@ server.on('upgrade', (req, socket, head) => {
   }
   if (pathname === '/ws/camera-ingest') {
     handleIngestUpgrade(req, socket, head);
+    return;
+  }
+  if (pathname === '/ws/viewer') {
+    handleViewerUpgrade(req, socket, head);
     return;
   }
   socket.destroy();

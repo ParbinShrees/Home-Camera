@@ -5,6 +5,17 @@ export function apiUrl(path) {
   return `${API_BASE}${path.startsWith('/') ? path : `/${path}`}`;
 }
 
+export function wsUrl(path) {
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  if (API_BASE) {
+    const parsed = new URL(API_BASE);
+    const wsProto = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${wsProto}//${parsed.host}${cleanPath}`;
+  }
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${window.location.host}${cleanPath}`;
+}
+
 async function request(url, options = {}) {
   const res = await fetch(apiUrl(url), {
     headers: {

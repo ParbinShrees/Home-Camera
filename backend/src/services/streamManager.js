@@ -360,6 +360,30 @@ class StreamManager {
     });
   }
 
+  attachWsViewer(camera, ws) {
+    const session = this.getOrCreateSession(camera);
+    session.ensureStarted();
+    session.viewerCount += 1;
+
+    if (session.latestFrame && ws.readyState === 1) {
+      ws.send(session.latestFrame, { binary: true });
+    }
+
+    const onFrame = (buf) => {
+      if (ws.readyState !== 1) return;
+      // Drop stale frames if viewer socket has >64KB queued so live video never lags behind
+      if (ws.bufferedAmount > 64 * 1024) return;
+      ws.send(buf, { binary: true });
+    };
+    session.on('frame', onFrame);
+
+    ws.on('close', () => {
+      session.off('frame', onFrame);
+      session.viewerCount = Math.max(0, session.viewerCount - 1);
+      session.scheduleIdleCheck();
+    });
+  }
+
   attachDvrStream(camera, fromTs, speed, req, res) {
     const session = this.getOrCreateSession(camera);
     session.ensureStarted();
